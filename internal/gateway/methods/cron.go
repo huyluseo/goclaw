@@ -154,6 +154,18 @@ func (m *CronMethods) handleDelete(ctx context.Context, client *gateway.Client, 
 	emitAudit(m.eventBus, client, "cron.deleted", "cron", params.JobID)
 }
 
+// checkCronTrigger gates running or re-enabling a job as is. Web clients carry
+// no credential identity, so the owner role is let through: the stored message
+// is unchanged and still runs with the credentials it was created with. Edits
+// must keep using store.CheckCronCredentialOwner, otherwise a caller could run
+// a different message under someone else's credentials.
+func checkCronTrigger(ctx context.Context, client *gateway.Client, job *store.CronJob) error {
+	if client.IsOwner() {
+		return nil
+	}
+	return store.CheckCronCredentialOwner(ctx, job)
+}
+
 func (m *CronMethods) handleToggle(ctx context.Context, client *gateway.Client, req *protocol.RequestFrame) {
 	locale := store.LocaleFromContext(ctx)
 	var params struct {
@@ -181,7 +193,7 @@ func (m *CronMethods) handleToggle(ctx context.Context, client *gateway.Client, 
 		}
 	}
 	if params.Enabled {
-		if err := store.CheckCronCredentialOwner(ctx, job); err != nil {
+		if err := checkCronTrigger(ctx, client, job); err != nil {
 			client.SendResponse(protocol.NewErrorResponse(req.ID, protocol.ErrUnauthorized, i18n.T(locale, i18n.MsgPermissionDenied, "cron job credential context")))
 			return
 		}
@@ -294,7 +306,7 @@ func (m *CronMethods) handleRun(ctx context.Context, client *gateway.Client, req
 			return
 		}
 	}
-	if err := store.CheckCronCredentialOwner(ctx, job); err != nil {
+	if err := checkCronTrigger(ctx, client, job); err != nil {
 		client.SendResponse(protocol.NewErrorResponse(req.ID, protocol.ErrUnauthorized, i18n.T(locale, i18n.MsgPermissionDenied, "cron job credential context")))
 		return
 	}

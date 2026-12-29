@@ -173,6 +173,10 @@ stateDiagram-v2
 
 Jobs have an `Enabled` boolean flag. When `false`, the job is skipped during the due-job check. When re-enabled, the next run is recomputed. Run results are logged in-memory (last 200 entries) and persisted to the PostgreSQL `cron_run_logs` table. Job state changes propagate via the message bus cache invalidation (`cache:cron` event).
 
+### Credential-Bound Jobs
+
+A job created by a user with a resolved tenant identity stores that identity and always runs with its credentials. Only that identity can change the job. A gateway owner can also run or re-enable it as is over WebSocket (web UI), but cannot edit it; other callers can only disable or delete it.
+
 ### Retry -- Exponential Backoff with Jitter
 
 When a cron job execution fails, it's automatically retried with exponential backoff before being logged as an error.

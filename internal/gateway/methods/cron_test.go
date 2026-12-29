@@ -7,6 +7,8 @@ import (
 	"time"
 
 	"github.com/nextlevelbuilder/goclaw/internal/config"
+	"github.com/nextlevelbuilder/goclaw/internal/gateway"
+	"github.com/nextlevelbuilder/goclaw/internal/permissions"
 	"github.com/nextlevelbuilder/goclaw/internal/store"
 	"github.com/nextlevelbuilder/goclaw/pkg/protocol"
 )
@@ -350,5 +352,53 @@ func TestCronRun_BlocksCredentialBoundJobByDifferentUser(t *testing.T) {
 
 	if svc.runCnt != 0 {
 		t.Fatalf("RunJob called %d times, want 0", svc.runCnt)
+	}
+}
+
+// Web clients have no credential identity in context, so only the role decides.
+func TestCronCredentialBoundJob_ByRoleWithoutCredentialIdentity(t *testing.T) {
+	tests := []struct {
+		name       string
+		role       permissions.Role
+		wantEnable int
+		wantRun    bool
+	}{
+		{"owner may enable and run", permissions.RoleOwner, 1, true},
+		{"admin may not", permissions.RoleAdmin, 0, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			svc := newStubCronStore()
+			svc.jobs["job-1"] = &store.CronJob{
+				ID:      "job-1",
+				Payload: store.CronPayload{CredentialUserID: "tenant-user-a"},
+			}
+			m := buildCronMethods(t, svc)
+			client, frames := gateway.NewCapturingTestClient(tt.role, store.MasterTenantID, "system", 0)
+			ctx := context.Background()
+
+			m.handleToggle(ctx, client, cronReqFrame(t, protocol.MethodCronToggle, map[string]any{"jobId": "job-1", "enabled": true}))
+			if svc.enableCnt != tt.wantEnable {
+				t.Errorf("EnableJob called %d times, want %d", svc.enableCnt, tt.wantEnable)
+			}
+			<-frames
+
+			// RunJob is async, so assert on the response frame instead.
+			m.handleRun(ctx, client, cronReqFrame(t, protocol.MethodCronRun, map[string]any{"jobId": "job-1", "mode": "force"}))
+			var resp protocol.ResponseFrame
+			if err := json.Unmarshal(<-frames, &resp); err != nil {
+				t.Fatal(err)
+			}
+			if resp.OK != tt.wantRun {
+				t.Errorf("run response OK = %v, want %v", resp.OK, tt.wantRun)
+			}
+
+			m.handleUpdate(ctx, client, cronReqFrame(t, protocol.MethodCronUpdate, map[string]any{
+				"jobId": "job-1", "patch": map[string]any{"message": "something else"},
+			}))
+			if svc.updateCnt != 0 {
+				t.Errorf("UpdateJob called %d times, want 0", svc.updateCnt)
+			}
+		})
 	}
 }
